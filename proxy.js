@@ -35,7 +35,10 @@ const CONFIG = {
   CACHE_TTL_MS: 15 * 1000,
 
   // Timeout de cada requisição ao TCEPE (ms)
-  FETCH_TIMEOUT_MS: 15000,
+  FETCH_TIMEOUT_MS: 20000,
+
+  // Quantas vezes tentar buscar no TCEPE antes de desistir
+  FETCH_RETRIES: 3,
 
   // Origens permitidas no CORS (ajuste conforme seu ambiente)
   // Use '*' apenas em desenvolvimento; em produção liste os domínios exatos
@@ -196,6 +199,22 @@ function parseTableHTML(html) {
 }
 
 // ── BUSCA COM TIMEOUT ─────────────────────────────────────────
+// O TCEPE às vezes demora a responder (principalmente logo após o servidor
+// iniciar no Render). Tenta até FETCH_RETRIES vezes antes de desistir.
+async function fetchWithRetry(url) {
+  let lastErr;
+  for (let attempt = 1; attempt <= CONFIG.FETCH_RETRIES; attempt++) {
+    try {
+      return await fetchWithTimeout(url);
+    } catch (err) {
+      lastErr = err;
+      console.warn(`[fetch] Tentativa ${attempt}/${CONFIG.FETCH_RETRIES} falhou (${err.message}).`);
+      if (attempt < CONFIG.FETCH_RETRIES) await new Promise(r => setTimeout(r, 1000 * attempt));
+    }
+  }
+  throw lastErr;
+}
+
 async function fetchWithTimeout(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), CONFIG.FETCH_TIMEOUT_MS);
@@ -211,7 +230,17 @@ async function fetchWithTimeout(url) {
 }
 
 // ── ATUALIZA CACHE ────────────────────────────────────────────
-async function refreshCache(key) {
+// Se já houver uma busca em andamento para a mesma chave, reaproveita a promessa
+// (evita buscas duplicadas no TCEPE entre requisições e a atualização periódica).
+const inFlight = {};
+function refreshCache(key) {
+  if (!inFlight[key]) {
+    inFlight[key] = doRefreshCache(key).finally(() => { inFlight[key] = null; });
+  }
+  return inFlight[key];
+}
+
+async function doRefreshCache(key) {
   const url = key === 'determinacoes'
     ? CONFIG.TCEPE_DETERMINACOES
     : CONFIG.TCEPE_RECOMENDACOES;
@@ -219,7 +248,7 @@ async function refreshCache(key) {
   console.log(`[${new Date().toISOString()}] Buscando ${key} no TCEPE...`);
 
   try {
-    const html = await fetchWithTimeout(url);
+    const html = await fetchWithRetry(url);
     const data = parseTableHTML(html);
     cache[key] = { data, fetchedAt: Date.now(), error: null };
     console.log(`[${new Date().toISOString()}] ${key}: ${data.length} registros em cache.`);
