@@ -1770,6 +1770,7 @@ const PLANILHA_CONFIG = {
     { key: 'tipo',     label: 'Determinação/Recomendação', thStyle: 'min-width:300px',  aliases: ['Determinação/Recomendação', 'Determinacao/Recomendacao', 'Determinação ou Recomendação', 'Determinação/ Recomendação', 'Tipo', 'Determinação', 'Recomendação'] },
     { key: 'prazo',    label: 'Prazo',                     thStyle: 'width:100px',      aliases: ['Prazo', 'Prazo (dias)', 'Prazo para Cumprimento'] },
     { key: 'status',   label: 'Status',                    thStyle: 'width:130px',      aliases: ['Status', 'Situação', 'Situacao', 'Status de Cumprimento'] },
+    { key: 'secretarias', label: 'Secretarias',            thStyle: 'width:170px',      aliases: ['Secretarias', 'Secretaria'] },
     { key: 'observacao', label: 'Observação',            thStyle: 'min-width:220px',  aliases: ['Observação', 'Observacao', 'Observações', 'Observacoes', 'Obs', 'Obs.'] },
   ],
 };
@@ -2156,6 +2157,10 @@ function renderPlanilhaTable() {
         if (f.key === 'prazo') {
           const v = String(raw ?? '').trim();
           return `<td>${v ? `<span class="badge badge-prazo"><i class="ti ti-clock"></i>${escapeHtml(v)}</span>` : '<span style="color:var(--text-muted)">—</span>'}</td>`;
+        }
+        if (f.key === 'secretarias') {
+          const v = String(raw ?? '').trim();
+          return `<td>${v ? `<span class="badge badge-secretaria"><i class="ti ti-building"></i>${escapeHtml(v)}</span>` : '<span style="color:var(--text-muted)">—</span>'}</td>`;
         }
         if (f.key === 'objeto') return `<td style="font-size:12px;color:var(--text-secondary);max-width:420px">${escapeHtml(raw)}</td>`;
         return `<td style="font-size:12px;color:var(--text-secondary)">${escapeHtml(raw)}</td>`;
