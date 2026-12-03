@@ -1,0 +1,37 @@
+rules_version = '2';
+
+// Regras do Firestore para o painel SisFisc TCEPE (UJ 319).
+// Cole este conteúdo em: Console do Firebase → Firestore Database → Regras → Publicar.
+//
+// Coleção "anotacoes": um documento por determinação/recomendação, com os
+// campos preenchidos pelos usuários (prazo e secretarias). Exige o login
+// anônimo do painel e valida formato e tamanho de cada campo. Não permite
+// apagar documentos (para "apagar" um valor, o painel grava texto vazio).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /anotacoes/{docId} {
+      allow read: if request.auth != null;
+
+      allow create, update: if request.auth != null
+        && request.resource.data.keys().hasOnly(['tipo', 'proc', 'resumo', 'prazo', 'secretarias', 'updatedAt'])
+        && request.resource.data.tipo in ['det', 'rec']
+        && request.resource.data.proc is string
+        && request.resource.data.proc.size() <= 40
+        && request.resource.data.resumo is string
+        && request.resource.data.resumo.size() <= 300
+        && (!('prazo' in request.resource.data)
+            || (request.resource.data.prazo is string && request.resource.data.prazo.size() <= 120))
+        && (!('secretarias' in request.resource.data)
+            || (request.resource.data.secretarias is string && request.resource.data.secretarias.size() <= 200))
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Qualquer outra coleção fica fechada.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

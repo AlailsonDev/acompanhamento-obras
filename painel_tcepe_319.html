@@ -408,6 +408,17 @@ tbody td { padding: 11px 14px; vertical-align: top; }
 .badge-det    { background: #FEE7EF; color: #9D174D; }
 .badge-rec    { background: #DCFCE7; color: #15803D; }
 .badge-prazo  { background: var(--red-bg); color: var(--red); font-weight: 700; }
+.badge-secretaria { background: var(--accent-light); color: var(--accent); white-space: normal; line-height: 1.35; }
+
+/* ── SECRETARIAS (TEXTO LIVRE, SALVO NO FIREBASE) ── */
+.prazo-input.secretaria-input { width: 170px; }
+#fb-banner {
+  display: none; position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+  z-index: 9997; max-width: min(720px, calc(100vw - 32px));
+  background: var(--amber-bg); color: var(--amber); border: 1px solid currentColor;
+  border-radius: 8px; padding: 9px 16px; font-size: 12.5px; font-weight: 500;
+  box-shadow: 0 4px 16px rgba(0,0,0,.12);
+}
 
 /* ── PRAZO EDITÁVEL (TEXTO LIVRE) ── */
 .prazo-cell { display: inline-flex; align-items: center; gap: 6px; }
@@ -650,6 +661,8 @@ tbody tr:hover .content-fade { background: linear-gradient(transparent, #F7F9FC)
 
 <!-- ERROR BANNER -->
 <div id="error-banner" style="display:none;position:fixed;top:0;left:0;right:0;z-index:9998;background:#B91C1C;color:#fff;font-size:13px;padding:10px 24px;text-align:center;font-weight:500"></div>
+<div id="fb-banner" role="status"></div>
+<datalist id="secretarias-sugestoes"></datalist>
 
 <div class="app">
 
@@ -770,7 +783,7 @@ tbody tr:hover .content-fade { background: linear-gradient(transparent, #F7F9FC)
           <div class="toolbar">
             <div class="search-wrap">
               <i class="ti ti-search"></i>
-              <input class="search-input" type="text" id="search-det" placeholder="Buscar por processo, relator ou conteúdo..." oninput="renderTable('det')">
+              <input class="search-input" type="text" id="search-det" placeholder="Buscar por processo, relator, conteúdo ou secretaria..." oninput="renderTable('det')">
             </div>
             <select class="filter-select" id="filter-modal-det" onchange="renderTable('det')">
               <option value="">Todas as modalidades</option>
@@ -788,6 +801,7 @@ tbody tr:hover .content-fade { background: linear-gradient(transparent, #F7F9FC)
                   <th style="width:130px">Modalidade</th>
                   <th style="width:80px">Exercício</th>
                   <th style="width:125px">Status</th>
+                  <th style="width:170px">Secretarias</th>
                   <th style="width:100px">Documento</th>
                   <th style="width:76px">Prazo</th>
                   <th style="width:90px">Ano Acórdão/Parecer</th>
@@ -820,7 +834,7 @@ tbody tr:hover .content-fade { background: linear-gradient(transparent, #F7F9FC)
           <div class="toolbar">
             <div class="search-wrap">
               <i class="ti ti-search"></i>
-              <input class="search-input" type="text" id="search-rec" placeholder="Buscar por processo, relator ou conteúdo..." oninput="renderTable('rec')">
+              <input class="search-input" type="text" id="search-rec" placeholder="Buscar por processo, relator, conteúdo ou secretaria..." oninput="renderTable('rec')">
             </div>
             <select class="filter-select" id="filter-modal-rec" onchange="renderTable('rec')">
               <option value="">Todas as modalidades</option>
@@ -838,6 +852,7 @@ tbody tr:hover .content-fade { background: linear-gradient(transparent, #F7F9FC)
                   <th style="width:130px">Modalidade</th>
                   <th style="width:80px">Exercício</th>
                   <th style="width:125px">Status</th>
+                  <th style="width:170px">Secretarias</th>
                   <th style="width:100px">Documento</th>
                   <th style="width:90px">Ano Acórdão/Parecer</th>
                   <th style="width:100px">Data Sessão</th>
@@ -875,6 +890,7 @@ tbody tr:hover .content-fade { background: linear-gradient(transparent, #F7F9FC)
                   <th style="width:130px">Modalidade</th>
                   <th style="width:80px">Exercício</th>
                   <th style="width:125px">Status</th>
+                  <th style="width:170px">Secretarias</th>
                   <th style="width:100px">Documento</th>
                   <th style="width:76px">Prazo</th>
                   <th style="width:90px">Ano Acórdão/Parecer</th>
@@ -987,16 +1003,44 @@ tbody tr:hover .content-fade { background: linear-gradient(transparent, #F7F9FC)
 </div><!-- /app -->
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
 <script>
 // ── URLs DO PROXY LOCAL ─────────────────────────────────────
 const API_DET = '/api/determinacoes';
 const API_REC = '/api/recomendacoes';
+// LEGADO: prazos antigos salvos pelo proxy em prazos-overrides.json.
+// Só são lidos para migrar automaticamente para o Firebase.
 const API_PRAZOS = '/api/prazos';
 
-/* Prazos digitados manualmente pelos usuários (texto livre), salvos no
-   servidor via /api/prazos. Ficam disponíveis para todos que acessarem
-   o link do painel — não é um dado local do navegador. */
-let PRAZOS_OVERRIDES = {};
+/* ── FIREBASE (Firestore) ─────────────────────────────────────
+   "Prazo" (Determinações) e "Secretarias" (Determinações e
+   Recomendações) são preenchidos pelos usuários e salvos no
+   Firestore, coleção "anotacoes". Cada linha da tabela tem o seu
+   próprio documento (ver rowKey()), e as alterações aparecem em
+   tempo real para todos que estiverem com o painel aberto.
+
+   Cole abaixo a configuração do app web do projeto Firebase:
+   Console do Firebase → ⚙ Configurações do projeto → Seus apps →
+   app Web → "Configuração do SDK" → opção "Config".
+*/
+const FIREBASE_CONFIG = {
+  apiKey:            'AIzaSyCvYmOq1jaShiHW8dccbRR4YxqaK7x5BP8',
+  authDomain:        'acompanhamento-de-proces-b99fd.firebaseapp.com',
+  projectId:         'acompanhamento-de-proces-b99fd',
+  storageBucket:     'acompanhamento-de-proces-b99fd.firebasestorage.app',
+  messagingSenderId: '285902758458',
+  appId:             '1:285902758458:web:eccc095552bd17caa20b03',
+};
+const FB_COLLECTION = 'anotacoes';
+
+let fbDb = null;            // instância do Firestore (null = edição desabilitada)
+let ANOTACOES = {};         // espelho da coleção: { [rowKey]: { prazo, secretarias, ... } }
+let ANOTACOES_READY = false;
+let PRAZOS_LEGADO = {};     // { proc: prazo } vindos de /api/prazos
+let _legadoMigrado = false;
+let _pendingRender = false; // re-render adiado enquanto alguém edita uma célula
 // const AUTO_REFRESH_MS = 30 * 1000;
 const AUTO_REFRESH_MS = 5 * 60 * 1000;
 
@@ -1144,17 +1188,134 @@ async function fetchProxy(url) {
   return json.data;
 }
 
-/* ── PRAZOS (TEXTO LIVRE) — persistidos no servidor ── */
-async function fetchPrazosOverrides() {
+/* ── PRAZOS LEGADOS (prazos-overrides.json do proxy) ── */
+async function fetchPrazosLegado() {
   try {
     const res = await fetch(API_PRAZOS);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = await res.json();
     return json.data || {};
   } catch (err) {
-    console.warn('[SisFisc] Não foi possível carregar os prazos salvos:', err.message);
+    console.warn('[SisFisc] Não foi possível carregar os prazos legados:', err.message);
     return {};
   }
+}
+
+/* ── IDENTIFICADOR ESTÁVEL DE CADA LINHA ──────────────────────
+   A API do TCEPE não traz um ID por determinação/recomendação, e um
+   mesmo processo pode ter várias. A chave combina o tipo, o número
+   do processo e um hash do texto do conteúdo. Se o TCEPE alterar o
+   texto de uma determinação, ela passa a ser tratada como nova (o
+   documento antigo continua no Firestore, com "proc" e "resumo"
+   para consulta).
+*/
+function hashStr(str, seed) { // FNV-1a 32 bits
+  let h = seed >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
+function rowKey(tipo, d) {
+  const base = `${d.proc}|${String(d.conteudo || '').replace(/\s+/g, ' ').trim()}`;
+  const procSafe = String(d.proc).replace(/[^\w-]/g, '');
+  return `${tipo}_${procSafe}_${hashStr(base, 0x811c9dc5)}${hashStr(base, 0x9747b28c)}`;
+}
+
+function findRow(key) {
+  return DET.find(d => d._key === key) || REC.find(r => r._key === key) || null;
+}
+
+/* Aplica Prazo/Secretarias salvos sobre os dados vindos do TCEPE. */
+function applyAnotacoes() {
+  const apply = d => {
+    const a = ANOTACOES[d._key] || {};
+    d.secretarias = typeof a.secretarias === 'string' ? a.secretarias : '';
+    if (d._tipo !== 'det') return;
+    if (typeof a.prazo === 'string') d.prazo = a.prazo || null;        // salvo no Firebase (vazio = apagado)
+    else if (PRAZOS_LEGADO[d.proc]) d.prazo = PRAZOS_LEGADO[d.proc];   // ainda não migrado
+    else d.prazo = d._prazoApi;
+  };
+  DET.forEach(apply);
+  REC.forEach(apply);
+}
+
+/* Copia para o Firestore os prazos antigos (por processo) que ainda
+   não existem lá. Roda uma vez, quando dados do TCEPE e do Firestore
+   já estão carregados. */
+function migrateLegacyPrazos() {
+  if (_legadoMigrado || !fbDb || !ANOTACOES_READY || !DET.length) return;
+  _legadoMigrado = true;
+  const pendentes = DET.filter(d =>
+    PRAZOS_LEGADO[d.proc] && typeof (ANOTACOES[d._key] || {}).prazo !== 'string');
+  pendentes.forEach(d => {
+    saveAnotacao(d, 'prazo', PRAZOS_LEGADO[d.proc])
+      .catch(err => console.warn('[SisFisc] Falha ao migrar prazo de', d.proc, err.message));
+  });
+  if (pendentes.length) console.info(`[SisFisc] Migrando ${pendentes.length} prazo(s) legado(s) para o Firebase.`);
+}
+
+function saveAnotacao(row, field, value) {
+  return fbDb.collection(FB_COLLECTION).doc(row._key).set({
+    tipo: row._tipo,
+    proc: String(row.proc).slice(0, 40),
+    resumo: String(row.conteudo || '').replace(/\s+/g, ' ').trim().slice(0, 180),
+    [field]: value,
+    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+}
+
+function showFbBanner(msg) {
+  const el = document.getElementById('fb-banner');
+  el.textContent = '⚠ ' + msg;
+  el.style.display = 'block';
+}
+
+function hideFbBanner() {
+  document.getElementById('fb-banner').style.display = 'none';
+}
+
+function initFirebase() {
+  if (!FIREBASE_CONFIG.projectId) {
+    showFbBanner('Firebase não configurado: as colunas Prazo e Secretarias estão somente para leitura.');
+    return;
+  }
+  if (!window.firebase) {
+    showFbBanner('Não foi possível carregar o Firebase (verifique a conexão). Prazo e Secretarias estão somente para leitura.');
+    return;
+  }
+  firebase.initializeApp(FIREBASE_CONFIG);
+  const auth = firebase.auth();
+  let unsubscribe = null;
+
+  auth.onAuthStateChanged(user => {
+    if (!user || unsubscribe) return;
+    fbDb = firebase.firestore();
+    unsubscribe = fbDb.collection(FB_COLLECTION).onSnapshot(snap => {
+      const next = {};
+      snap.forEach(doc => { next[doc.id] = doc.data(); });
+      ANOTACOES = next;
+      ANOTACOES_READY = true;
+      hideFbBanner();
+      applyAnotacoes();
+      migrateLegacyPrazos();
+      renderAllTables();
+      renderKPI();
+    }, err => {
+      console.error('[SisFisc] Firestore:', err);
+      showFbBanner('Erro ao ler Prazo/Secretarias do Firebase: ' + err.message);
+    });
+  });
+
+  auth.signInAnonymously().catch(err => {
+    console.error('[SisFisc] Firebase Auth:', err);
+    const hint = err.code === 'auth/operation-not-allowed' || err.code === 'auth/admin-restricted-operation'
+      ? ' Ative o login "Anônimo" em Authentication → Método de login.'
+      : '';
+    showFbBanner('Não foi possível conectar ao Firebase: ' + err.message + hint);
+  });
 }
 
 function sortByExercicio(a, b) {
@@ -1169,24 +1330,26 @@ async function loadData(forceRefresh = false) {
 
   const refreshQuery = forceRefresh ? '?refresh=1' : '';
   try {
-    const [rawDet, rawRec, prazosJson] = await Promise.all([
+    const [rawDet, rawRec, prazosLegado] = await Promise.all([
       fetchProxy(API_DET + refreshQuery),
       fetchProxy(API_REC + refreshQuery),
-      fetchPrazosOverrides(),
+      fetchPrazosLegado(),
     ]);
 
-    PRAZOS_OVERRIDES = prazosJson || {};
+    PRAZOS_LEGADO = prazosLegado || {};
 
-    DET = rawDet.map(normalizeRow).sort(sortByExercicio);
-    REC = rawRec.map(normalizeRow).sort(sortByExercicio);
+    const prepare = tipo => d => {
+      d._tipo = tipo;
+      d._prazoApi = d.prazo;
+      d._key = rowKey(tipo, d);
+      return d;
+    };
+    DET = rawDet.map(normalizeRow).map(prepare('det')).sort(sortByExercicio);
+    REC = rawRec.map(normalizeRow).map(prepare('rec')).sort(sortByExercicio);
 
-    // Aplica os prazos salvos manualmente (texto livre), que têm
-    // prioridade sobre o valor eventualmente trazido pela API do TCEPE.
-    DET.forEach(d => {
-      if (Object.prototype.hasOwnProperty.call(PRAZOS_OVERRIDES, d.proc)) {
-        d.prazo = PRAZOS_OVERRIDES[d.proc];
-      }
-    });
+    // Prazo e Secretarias salvos no Firebase têm prioridade sobre a API.
+    applyAnotacoes();
+    migrateLegacyPrazos();
 
     updateLastFetched(new Date().toISOString());
 
@@ -1196,9 +1359,7 @@ async function loadData(forceRefresh = false) {
     renderKPI();
     renderCharts();
     repopulateFilters();
-    renderTable('det');
-    renderTable('rec');
-    renderTable('pend');
+    renderAllTables();
 
   } catch (err) {
     showError('Não foi possível carregar os dados do TCEPE: ' + err.message);
@@ -1337,12 +1498,27 @@ function getFiltered(key) {
     if (status && d.status !== status) return false;
     if (search && !(d.proc.toLowerCase().includes(search) ||
                     d.conteudo.toLowerCase().includes(search) ||
-                    d.relator.toLowerCase().includes(search))) return false;
+                    d.relator.toLowerCase().includes(search) ||
+                    (d.secretarias || '').toLowerCase().includes(search))) return false;
     return true;
   });
 }
 
 /* ── TABLE ── */
+function isEditingCell() {
+  return !!document.querySelector('.prazo-editing');
+}
+
+// Re-renderiza as três tabelas. Se alguém estiver editando uma célula,
+// adia (para não apagar o que está sendo digitado) até salvar/cancelar.
+function renderAllTables(force = false) {
+  if (!force && isEditingCell()) { _pendingRender = true; return; }
+  _pendingRender = false;
+  renderTable('det');
+  renderTable('rec');
+  renderTable('pend');
+}
+
 function renderTable(key) {
   const isDet = key !== 'rec';
   const filtered = getFiltered(key);
@@ -1364,9 +1540,10 @@ function renderTable(key) {
 
   tbody.innerHTML = filtered.map((d, i) => {
     const uid = `${key}-${i}`;
-    const prazoCell = isDet && key !== 'rec'
-      ? `<td>${renderPrazoView(uid, d.proc, d.prazo || '')}</td>`
+    const prazoCell = isDet
+      ? `<td>${renderEditableCell('prazo', uid, d._key, d.prazo || '')}</td>`
       : '';
+    const secretariasCell = `<td>${renderEditableCell('secretarias', uid, d._key, d.secretarias || '')}</td>`;
     const anoCell = `<td style="font-size:12px;color:var(--text-secondary)">${d.ano||'—'}</td>`;
     const sessaoCell = `<td style="font-size:12px;color:var(--text-muted)">${d.sessao||'—'}</td>`;
     const colegiadoCell = `<td style="font-size:12px;color:var(--text-secondary)">${d.colegiado||'—'}</td>`;
@@ -1375,6 +1552,7 @@ function renderTable(key) {
       <td style="font-size:12px;color:var(--text-secondary)">${d.modal}</td>
       <td><span class="exercicio-badge">${d.exercicio||'—'}</span></td>
       <td>${statusBadge(d.status)}</td>
+      ${secretariasCell}
       <td style="font-size:12px;color:var(--text-secondary)">${d.doc||'—'}</td>
       ${prazoCell}
       ${anoCell}
@@ -1396,12 +1574,6 @@ function renderTable(key) {
   }).join('');
 }
 
-/* ── PRAZO EDITÁVEL (TEXTO LIVRE) ────────────────────────────
-   Clique no lápis para digitar o prazo em texto livre (ex.: "30
-   dias", "até 15/08/2026", "prorrogado"). Ao salvar, o valor é
-   enviado ao servidor (POST /api/prazos) e passa a aparecer para
-   qualquer pessoa que acesse o link do painel.
-*/
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, '&amp;')
@@ -1411,83 +1583,111 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-function renderPrazoView(uid, proc, value) {
+/* ── CÉLULAS EDITÁVEIS (PRAZO / SECRETARIAS) ─────────────────
+   Clique no lápis para digitar em texto livre. Ao salvar, o valor
+   vai para o Firestore e aparece em tempo real para todos que
+   estiverem com o painel aberto. A coluna Secretarias sugere os
+   nomes já usados em outras linhas, para manter a grafia igual.
+*/
+const EDITABLE_FIELDS = {
+  prazo: {
+    nome: 'prazo', badgeClass: 'badge-prazo', icon: 'ti-clock',
+    placeholder: 'Ex.: 30 dias, até 15/08', maxlength: 120, inputClass: '',
+  },
+  secretarias: {
+    nome: 'secretarias', badgeClass: 'badge-secretaria', icon: 'ti-building',
+    placeholder: 'Ex.: Secretaria de Saúde', maxlength: 200, inputClass: 'secretaria-input',
+    datalist: 'secretarias-sugestoes',
+  },
+};
+
+function renderEditableCell(field, uid, key, value) {
+  const cfg = EDITABLE_FIELDS[field];
   const badge = value
-    ? `<span class="badge badge-prazo"><i class="ti ti-clock"></i>${escapeHtml(value)}</span>`
+    ? `<span class="badge ${cfg.badgeClass}"><i class="ti ${cfg.icon}"></i>${escapeHtml(value)}</span>`
     : '<span style="color:var(--text-muted);font-size:12px">—</span>';
-  return `<div class="prazo-cell" id="prazo-view-${uid}">
+  // Sem conexão com o Firebase, o valor é exibido mas não pode ser editado.
+  const editBtn = fbDb
+    ? `<button type="button" class="prazo-edit-btn" title="Editar ${cfg.nome}"
+        onclick="openCellEditor('${field}', '${uid}')">
+        <i class="ti ti-pencil"></i>
+      </button>`
+    : '';
+  return `<div class="prazo-cell" id="${field}-view-${uid}" data-key="${key}">
     ${badge}
-    <button type="button" class="prazo-edit-btn" title="Editar prazo"
-      onclick="openPrazoEditor('${uid}', '${escapeHtml(proc).replace(/'/g, "\\'")}', '${escapeHtml(value).replace(/'/g, "\\'")}')">
-      <i class="ti ti-pencil"></i>
-    </button>
+    ${editBtn}
   </div>`;
 }
 
-function openPrazoEditor(uid, proc, currentValue) {
-  const host = document.getElementById(`prazo-view-${uid}`);
+function refreshSecretariasSugestoes() {
+  const nomes = new Set();
+  Object.values(ANOTACOES).forEach(a => {
+    if (a && typeof a.secretarias === 'string' && a.secretarias.trim()) nomes.add(a.secretarias.trim());
+  });
+  document.getElementById('secretarias-sugestoes').innerHTML = [...nomes]
+    .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+    .map(n => `<option value="${escapeHtml(n)}"></option>`)
+    .join('');
+}
+
+function openCellEditor(field, uid) {
+  if (isEditingCell()) closeCellEditor(); // só um editor aberto por vez
+  const host = document.getElementById(`${field}-view-${uid}`);
   if (!host) return;
-  host.outerHTML = `<div class="prazo-cell prazo-editing" id="prazo-view-${uid}">
-    <input type="text" class="prazo-input" id="prazo-input-${uid}"
-      value="${escapeHtml(currentValue)}" placeholder="Ex.: 30 dias, até 15/08"
-      maxlength="120" />
-    <button type="button" class="prazo-save-btn" title="Salvar" onclick="savePrazoEdit('${uid}')">
+  const key = host.dataset.key;
+  const row = findRow(key);
+  if (!row) return;
+  const cfg = EDITABLE_FIELDS[field];
+  const currentValue = row[field] || '';
+  if (cfg.datalist) refreshSecretariasSugestoes();
+
+  host.outerHTML = `<div class="prazo-cell prazo-editing" id="${field}-view-${uid}" data-key="${key}">
+    <input type="text" class="prazo-input ${cfg.inputClass}" id="${field}-input-${uid}"
+      value="${escapeHtml(currentValue)}" placeholder="${cfg.placeholder}"
+      maxlength="${cfg.maxlength}" ${cfg.datalist ? `list="${cfg.datalist}"` : ''} />
+    <button type="button" class="prazo-save-btn" title="Salvar" onclick="saveCellEdit('${field}', '${uid}')">
       <i class="ti ti-check"></i>
     </button>
-    <button type="button" class="prazo-cancel-btn" title="Cancelar" onclick="cancelPrazoEdit('${uid}')">
+    <button type="button" class="prazo-cancel-btn" title="Cancelar" onclick="closeCellEditor()">
       <i class="ti ti-x"></i>
     </button>
   </div>`;
-  const input = document.getElementById(`prazo-input-${uid}`);
-  input.dataset.proc = proc;
-  input.dataset.original = currentValue;
+  const input = document.getElementById(`${field}-input-${uid}`);
   input.focus();
   input.select();
   input.addEventListener('keydown', e => {
-    if (e.key === 'Enter') savePrazoEdit(uid);
-    if (e.key === 'Escape') cancelPrazoEdit(uid);
+    if (e.key === 'Enter') saveCellEdit(field, uid);
+    if (e.key === 'Escape') closeCellEditor();
   });
 }
 
-function cancelPrazoEdit(uid) {
-  const key = uid.split('-')[0];
-  renderTable(key);
+function closeCellEditor() {
+  renderAllTables(true);
+  renderKPI();
 }
 
-async function savePrazoEdit(uid) {
-  const input = document.getElementById(`prazo-input-${uid}`);
-  if (!input) return;
-  const proc  = input.dataset.proc;
-  const value = input.value.trim();
-  const key   = uid.split('-')[0];
+async function saveCellEdit(field, uid) {
+  const input = document.getElementById(`${field}-input-${uid}`);
+  if (!input || input.disabled) return;
+  const host = document.getElementById(`${field}-view-${uid}`);
+  const row = findRow(host.dataset.key);
+  const value = input.value.replace(/\s+/g, ' ').trim();
+  if (!row || !fbDb) { closeCellEditor(); return; }
+  if (value === (row[field] || '')) { closeCellEditor(); return; }
 
   input.disabled = true;
   const saveBtn = input.nextElementSibling;
   if (saveBtn) saveBtn.innerHTML = '<i class="ti ti-loader-2" style="animation:spin .6s linear infinite"></i>';
 
   try {
-    const res = await fetch(API_PRAZOS, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ proc, prazo: value }),
-    });
-    const json = await res.json();
-    if (!res.ok || !json.success) throw new Error(json.error || `HTTP ${res.status}`);
-
-    if (value) {
-      PRAZOS_OVERRIDES[proc] = value;
-    } else {
-      delete PRAZOS_OVERRIDES[proc];
-    }
-    DET.forEach(d => { if (d.proc === proc) d.prazo = value || null; });
-
-    renderTable(key);
-    renderKPI();
+    await saveAnotacao(row, field, value);
+    ANOTACOES[row._key] = { ...(ANOTACOES[row._key] || {}), [field]: value };
+    applyAnotacoes();
   } catch (err) {
-    console.error('[SisFisc] Erro ao salvar prazo:', err);
-    alert('Não foi possível salvar o prazo. Tente novamente.\n\n' + err.message);
-    renderTable(key);
+    console.error(`[SisFisc] Erro ao salvar ${field}:`, err);
+    alert(`Não foi possível salvar ${EDITABLE_FIELDS[field].nome === 'prazo' ? 'o prazo' : 'a secretaria'}. Tente novamente.\n\n` + err.message);
   }
+  closeCellEditor();
 }
 
 function toggleExpand(uid) {
@@ -1525,7 +1725,9 @@ function exportXlsx(key) {
   const rows = filtered.map(d => {
     const r = {
       'Processo': d.proc, 'Modalidade': d.modal, 'Tipo': d.tipo,
-      'Exercício': d.exercicio, 'Status': d.status, 'Documento': d.doc,
+      'Exercício': d.exercicio, 'Status': d.status,
+      'Secretarias': d.secretarias || '',
+      'Documento': d.doc,
       'Relator': d.relator,
       'Ano Acórdão/Parecer': d.ano || '',
       'Data Sessão': d.sessao, 'Colegiado': d.colegiado,
@@ -2105,6 +2307,7 @@ initFontSize();
 
 /* ── INIT ── */
 // Tenta carregar do proxy; se falhar mostra erro no banner
+initFirebase();
 loadData();
 setInterval(() => loadData(), AUTO_REFRESH_MS);
 
